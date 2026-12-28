@@ -13,7 +13,7 @@
             "state": {
               "type": "markdown",
               "state": {
-                "file": "retrospective/2026-12-28.md",
+                "file": "README.md",
                 "mode": "source",
                 "source": false,
                 "backlinks": null,
@@ -21,7 +21,7 @@
                 "inlineTitle": null
               },
               "icon": "lucide-file",
-              "title": "2026-12-28"
+              "title": "README"
             }
           }
         ]
@@ -102,7 +102,7 @@
             "state": {
               "type": "backlink",
               "state": {
-                "file": "retrospective/2026-12-28.md",
+                "file": "README.md",
                 "collapseAll": false,
                 "extraContext": false,
                 "sortOrder": "alphabetical",
@@ -121,7 +121,7 @@
             "state": {
               "type": "outgoing-link",
               "state": {
-                "file": "retrospective/2026-12-28.md",
+                "file": "README.md",
                 "linksCollapsed": false,
                 "unlinkedCollapsed": true
               },
@@ -164,7 +164,7 @@
             "state": {
               "type": "outline",
               "state": {
-                "file": "retrospective/2026-12-28.md",
+                "file": "README.md",
                 "followCursor": false,
                 "showSearch": false,
                 "searchQuery": ""
@@ -193,9 +193,13 @@
   },
   "active": "c1487c0d17f8cae5",
   "lastOpenFiles": [
+    "update_readme.py",
+    "무제.md",
     "README.md",
-    "missions",
+    "missions/w1m1.md",
+    "til/data-modeling.md",
     "retrospective/2026-12-28.md",
+    "missions",
     "til",
     "retrospective"
   ]
