@@ -8,7 +8,4 @@
 
 ## 주제별 학습정리
 - [data-modeling](til/data-modeling.md)
-
-## 미션별 정리
-- [README](missions/w1m2/README.md)
 <!-- TOC END -->
