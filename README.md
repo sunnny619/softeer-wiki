@@ -8,4 +8,7 @@
 
 ## 주제별 학습정리
 - [data-modeling](til/data-modeling.md)
+
+## 미션별 정리
+- [W1M2: VM에 MySQL 설치하고 Jupyter에서 CRUD 하기](missions/w1m2/README.md)
 <!-- TOC END -->
