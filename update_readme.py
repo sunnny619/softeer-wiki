@@ -32,7 +32,14 @@ def title_of(path):
 def build_toc():
     parts = []
     for folder, (heading, newest_first) in SECTIONS.items():
-        files = sorted((ROOT / folder).rglob("*.md"), reverse=newest_first)
+        files = sorted(
+            (
+                f for f in (ROOT / folder).rglob("*.md")
+                # .venv처럼 점으로 시작하는 폴더 안의 파일은 제외한다
+                if not any(p.startswith(".") for p in f.relative_to(ROOT).parts)
+            ),
+            reverse=newest_first,
+        )
         if files:
             links = [
                 f"- [{title_of(f)}]({quote(f.relative_to(ROOT).as_posix())})"
