@@ -1,0 +1,55 @@
+name: 매일 Draft PR 만들기
+
+on:
+  schedule:
+    - cron: "10 15 * * 0-4" # UTC 일~목 15:10 = 한국 시간 월~금 00:10
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: daily-pr
+
+jobs:
+  create:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: main
+
+      - name: 브랜치와 Draft PR 만들기
+        run: |
+          TODAY=$(TZ=Asia/Seoul date +%F)
+          BRANCH="daily/$TODAY"
+          RETRO="retrospective/$TODAY.md"
+
+          COUNT=$(gh pr list --head "$BRANCH" --state all --json number --jq length)
+          if [ "$COUNT" -gt 0 ]; then
+            echo "오늘 PR이 이미 있습니다."
+            exit 0
+          fi
+
+          if git ls-remote --exit-code --heads origin "$BRANCH" > /dev/null; then
+            echo "브랜치가 이미 있어 PR만 만듭니다."
+          else
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git switch -c "$BRANCH"
+            mkdir -p retrospective
+            if [ ! -e "$RETRO" ]; then
+              printf '# %s\n\n## KPT\n\n### Keep: 잘한 점\n- \n\n### Problem: 못한 점\n- \n\n### Try: 더 강화할 점\n- \n' "$TODAY" > "$RETRO"
+            fi
+            git add "$RETRO"
+            git commit --allow-empty -m "retro: $TODAY 회고 시작"
+            git push origin "$BRANCH"
+          fi
+
+          gh pr create --draft --base main --head "$BRANCH" \
+            --title "[$TODAY] 학습 정리" \
+            --body-file .github/pull_request_template.md
