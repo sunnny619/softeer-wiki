@@ -43,7 +43,25 @@ jobs:
             git switch -c "$BRANCH"
             mkdir -p retrospective
             if [ ! -e "$RETRO" ]; then
-              printf '# %s\n\n## KPT\n\n### Keep: 잘한 점\n- \n\n### Problem: 못한 점\n- \n\n### Try: 더 강화할 점\n- \n' "$TODAY" > "$RETRO"
+              printf '%s\n' \
+                '## 1. 오늘 한 일' \
+                '---' \
+                '' \
+                '## 2. 배운것' \
+                '---' \
+                '' \
+                '## 3. 막힌것' \
+                '---' \
+                '' \
+                '## 4. KPT로 회고' \
+                '---' \
+                '' \
+                '| 항목      | 내용  |' \
+                '| ------- | --- |' \
+                '| Keep    |     |' \
+                '| Problem |     |' \
+                '| Try     |     |' \
+                > "$RETRO"
             fi
             git add "$RETRO"
             git commit --allow-empty -m "retro: $TODAY 회고 시작"
