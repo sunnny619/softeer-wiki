@@ -496,3 +496,166 @@ SELECT rental_count           AS rentals_per_customer,
 FROM bulk_customer
 GROUP BY rental_count
 ORDER BY rental_count;
+
+-- ============================================================
+-- 보너스
+-- ============================================================
+
+-- [B-1a] 질문: 카테고리별 매출 상위 3개 영화는? (윈도 함수)
+-- 테이블: category, film_category, film, inventory, rental, payment
+SELECT '[B-1a] top 3 films per category (RANK)' AS question;
+WITH film_sales AS (            -- 한 행: 카테고리 x 영화
+    SELECT cat.name AS category_name, f.film_id, f.title,
+           SUM(p.amount) AS total_sales
+    FROM category AS cat
+    JOIN film_category AS fc ON fc.category_id = cat.category_id
+    JOIN film AS f           ON f.film_id = fc.film_id
+    JOIN inventory AS i      ON i.film_id = f.film_id
+    JOIN rental AS r         ON r.inventory_id = i.inventory_id
+    JOIN payment AS p        ON p.rental_id = r.rental_id
+    GROUP BY cat.name, f.film_id, f.title
+),
+ranked AS (
+    SELECT category_name, film_id, title, total_sales,
+           RANK() OVER (PARTITION BY category_name ORDER BY total_sales DESC) AS sales_rank
+    FROM film_sales
+)
+SELECT category_name, title, total_sales, sales_rank
+FROM ranked
+WHERE sales_rank <= 3
+ORDER BY category_name, sales_rank, title;
+
+-- [B-1b] 질문: 상위 3위 안에 매출이 같은 영화가 있는가?
+-- 테이블: B-1a와 같음
+SELECT '[B-1b] ties within top 3' AS question;
+WITH film_sales AS (
+    SELECT cat.name AS category_name, f.film_id, f.title,
+           SUM(p.amount) AS total_sales
+    FROM category AS cat
+    JOIN film_category AS fc ON fc.category_id = cat.category_id
+    JOIN film AS f           ON f.film_id = fc.film_id
+    JOIN inventory AS i      ON i.film_id = f.film_id
+    JOIN rental AS r         ON r.inventory_id = i.inventory_id
+    JOIN payment AS p        ON p.rental_id = r.rental_id
+    GROUP BY cat.name, f.film_id, f.title
+),
+ranked AS (
+    SELECT category_name, title, total_sales,
+           RANK() OVER (PARTITION BY category_name ORDER BY total_sales DESC) AS sales_rank
+    FROM film_sales
+)
+SELECT category_name, sales_rank, total_sales,
+       COUNT(*)                                       AS tied_films,
+       GROUP_CONCAT(title ORDER BY title SEPARATOR ' / ') AS titles
+FROM ranked
+WHERE sales_rank <= 3
+GROUP BY category_name, sales_rank, total_sales
+HAVING COUNT(*) > 1
+ORDER BY category_name, sales_rank;
+
+-- [B-1c] 질문: B-1a와 같은 결과를 윈도 함수 없이 서브쿼리로 구하면?
+-- 테이블: B-1a와 같음
+-- 순위 = 같은 카테고리에서 나보다 매출이 큰 영화 수 + 1 (RANK와 같은 정의)
+SELECT '[B-1c] top 3 films per category (subquery)' AS question;
+SELECT a.category_name, a.title, a.total_sales,
+       COUNT(b.film_id) + 1 AS sales_rank
+FROM (
+    SELECT cat.name AS category_name, f.film_id, f.title, SUM(p.amount) AS total_sales
+    FROM category AS cat
+    JOIN film_category AS fc ON fc.category_id = cat.category_id
+    JOIN film AS f           ON f.film_id = fc.film_id
+    JOIN inventory AS i      ON i.film_id = f.film_id
+    JOIN rental AS r         ON r.inventory_id = i.inventory_id
+    JOIN payment AS p        ON p.rental_id = r.rental_id
+    GROUP BY cat.name, f.film_id, f.title
+) AS a
+LEFT JOIN (
+    SELECT cat.name AS category_name, f.film_id, SUM(p.amount) AS total_sales
+    FROM category AS cat
+    JOIN film_category AS fc ON fc.category_id = cat.category_id
+    JOIN film AS f           ON f.film_id = fc.film_id
+    JOIN inventory AS i      ON i.film_id = f.film_id
+    JOIN rental AS r         ON r.inventory_id = i.inventory_id
+    JOIN payment AS p        ON p.rental_id = r.rental_id
+    GROUP BY cat.name, f.film_id
+) AS b ON b.category_name = a.category_name
+      AND b.total_sales > a.total_sales
+GROUP BY a.category_name, a.film_id, a.title, a.total_sales
+HAVING COUNT(b.film_id) < 3
+ORDER BY a.category_name, sales_rank, a.title;
+
+-- [B-2] 질문: 매월 매장별로 가장 많이 결제한 고객 5명은?
+-- 테이블: customer, payment
+-- 결과의 그레인: 월 x 매장(고객 소속) x 고객
+-- ROW_NUMBER로 정확히 5명을 뽑고, 동점 여부는 pay_rank(RANK)로 드러낸다.
+SELECT '[B-2] monthly top 5 customers per store' AS question;
+WITH monthly_customer AS (      -- 한 행: 월 x 매장 x 고객
+    SELECT DATE_FORMAT(p.payment_date, '%Y-%m') AS sales_month,
+           c.store_id, c.customer_id, c.first_name, c.last_name,
+           SUM(p.amount) AS monthly_paid
+    FROM payment AS p
+    JOIN customer AS c ON c.customer_id = p.customer_id
+    GROUP BY DATE_FORMAT(p.payment_date, '%Y-%m'),
+             c.store_id, c.customer_id, c.first_name, c.last_name
+),
+ranked AS (                     -- 한 행: 월 x 매장 x 고객
+    SELECT sales_month, store_id, customer_id, first_name, last_name, monthly_paid,
+           ROW_NUMBER() OVER (PARTITION BY sales_month, store_id
+                              ORDER BY monthly_paid DESC, customer_id) AS row_num,
+           RANK()       OVER (PARTITION BY sales_month, store_id
+                              ORDER BY monthly_paid DESC)              AS pay_rank
+    FROM monthly_customer
+)
+SELECT sales_month, store_id, row_num, pay_rank,
+       customer_id, first_name, last_name, monthly_paid
+FROM ranked
+WHERE row_num <= 5
+ORDER BY sales_month, store_id, row_num;
+
+-- [B-3] 질문: 고객별 가장 최근 대여는?
+-- 테이블: rental
+-- 같은 시각에 여러 편을 빌린 고객이 있으므로 rental_id를 두 번째 정렬 기준으로 쓴다.
+SELECT '[B-3] latest rental per customer' AS question;
+WITH ordered AS (
+    SELECT customer_id, rental_id, inventory_id, rental_date, return_date,
+           ROW_NUMBER() OVER (PARTITION BY customer_id
+                              ORDER BY rental_date DESC, rental_id DESC) AS rn
+    FROM rental
+)
+SELECT customer_id, rental_id, inventory_id, rental_date, return_date
+FROM ordered
+WHERE rn = 1
+ORDER BY customer_id;
+
+-- [B-4] 질문: 고객별 월 결제액과 누적 결제액은?
+-- 테이블: payment
+-- 결과의 그레인: 고객 x 결제가 있는 월
+SELECT '[B-4] monthly and cumulative paid' AS question;
+WITH customer_month AS (
+    SELECT customer_id,
+           DATE_FORMAT(payment_date, '%Y-%m') AS sales_month,
+           SUM(amount)                        AS monthly_paid
+    FROM payment
+    GROUP BY customer_id, DATE_FORMAT(payment_date, '%Y-%m')
+)
+SELECT customer_id, sales_month, monthly_paid,
+       SUM(monthly_paid) OVER (PARTITION BY customer_id
+                               ORDER BY sales_month
+                               ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS cumulative_paid
+FROM customer_month
+ORDER BY customer_id, sales_month;
+
+-- [B-5] 질문: 1-1 쿼리는 어떤 테이블부터 읽고 어떤 인덱스를 쓰는가?
+-- 테이블: category, film_category, inventory, rental, payment
+SELECT '[B-5] EXPLAIN of 1-1' AS question;
+EXPLAIN
+SELECT cat.name                    AS category_name,
+       COUNT(DISTINCT r.rental_id) AS rental_count,
+       SUM(p.amount)               AS total_sales
+FROM category AS cat
+JOIN film_category AS fc ON fc.category_id = cat.category_id
+JOIN inventory AS i      ON i.film_id = fc.film_id
+JOIN rental AS r         ON r.inventory_id = i.inventory_id
+LEFT JOIN payment AS p   ON p.rental_id = r.rental_id
+GROUP BY cat.category_id, cat.name
+ORDER BY total_sales DESC;
