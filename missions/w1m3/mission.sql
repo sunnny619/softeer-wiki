@@ -59,3 +59,49 @@ UNION ALL SELECT 'store.address_id',          SUM(address_id IS NULL),          
 -- MySQL CLI에서 따로 실행하면 두 문장 모두 ERROR 1142 (command denied)가 난다.
 -- INSERT INTO category (name) VALUES ('test');
 -- DELETE FROM payment WHERE payment_id = 1;
+
+-- ============================================================
+-- STEP 0. 진단 문제
+-- ============================================================
+
+-- [S0-1] 질문: 현재 활성 고객은 누구인가? (성, 이름 순)
+-- 테이블: customer
+SELECT '[S0-1] active customers' AS question;
+SELECT customer_id, last_name, first_name
+FROM customer
+WHERE active = 1
+ORDER BY last_name, first_name;
+
+-- [S0-2] 질문: 대여료가 4 이상인 영화의 제목과 등급은?
+-- 테이블: film
+SELECT '[S0-2] rental_rate >= 4' AS question;
+SELECT title, rating
+FROM film
+WHERE rental_rate >= 4
+ORDER BY title;
+
+-- [S0-3] 질문: 등급별 영화 수와 평균 대여료는?
+-- 테이블: film
+SELECT '[S0-3] films by rating' AS question;
+SELECT rating,
+       COUNT(*)                   AS film_count,
+       ROUND(AVG(rental_rate), 2) AS avg_rental_rate
+FROM film
+GROUP BY rating
+ORDER BY rating;
+
+-- [S0-4] 질문: 고객은 각각 어느 매장 소속인가?
+-- 테이블: customer, store
+SELECT '[S0-4] customer and store' AS question;
+SELECT c.first_name, c.last_name, c.email, s.store_id
+FROM customer AS c
+JOIN store AS s ON s.store_id = c.store_id
+ORDER BY s.store_id, c.last_name, c.first_name;
+
+-- [S0-5] 질문: 평균보다 대여료가 비싼 영화는?
+-- 테이블: film
+SELECT '[S0-5] above average rental_rate' AS question;
+SELECT title, rental_rate
+FROM film
+WHERE rental_rate > (SELECT AVG(rental_rate) FROM film)
+ORDER BY rental_rate DESC, title;
