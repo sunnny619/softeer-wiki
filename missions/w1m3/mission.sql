@@ -216,3 +216,100 @@ JOIN customer AS c  ON c.customer_id = r.customer_id
 JOIN inventory AS i ON i.inventory_id = r.inventory_id
 GROUP BY c.store_id, i.store_id
 ORDER BY c.store_id, i.store_id;
+
+-- ============================================================
+-- STEP 2. 서브쿼리, CTE, 조건부 로직
+-- ============================================================
+
+-- [2-1] 질문: 고객이 평소보다 많이 결제한 내역은?
+-- 테이블: payment
+-- 최종 한 행: 결제 1건. 평균은 반올림하지 않은 값으로 비교하고 표시할 때만 반올림한다.
+SELECT '[2-1] payments above customer average' AS question;
+WITH customer_avg AS (          -- 한 행: 고객 1명
+    SELECT customer_id, AVG(amount) AS avg_amount
+    FROM payment
+    GROUP BY customer_id
+)
+SELECT p.customer_id, p.payment_id, p.payment_date, p.amount,
+       ROUND(ca.avg_amount, 2) AS customer_avg_amount
+FROM payment AS p
+JOIN customer_avg AS ca ON ca.customer_id = p.customer_id
+WHERE p.amount > ca.avg_amount
+ORDER BY p.customer_id, p.payment_date, p.payment_id;
+
+-- [2-2] 질문: VIP / NORMAL / LIGHT 고객은 몇 명이고 매출은 얼마인가?
+-- 테이블: customer, payment
+-- 결제가 없는 고객은 0원으로 보고 LIGHT에 넣는다.
+SELECT '[2-2] customer tiers' AS question;
+WITH customer_total AS (        -- 한 행: 고객 1명
+    SELECT c.customer_id, COALESCE(SUM(p.amount), 0) AS total_paid
+    FROM customer AS c
+    LEFT JOIN payment AS p ON p.customer_id = c.customer_id
+    GROUP BY c.customer_id
+),
+customer_tier AS (              -- 한 행: 고객 1명
+    SELECT customer_id, total_paid,
+           CASE
+               WHEN total_paid >= 150 THEN 'VIP'
+               WHEN total_paid >= 75  THEN 'NORMAL'
+               ELSE 'LIGHT'
+           END AS tier
+    FROM customer_total
+)
+SELECT tier,
+       COUNT(*)        AS customer_count,
+       SUM(total_paid) AS total_sales
+FROM customer_tier
+GROUP BY tier
+ORDER BY FIELD(tier, 'VIP', 'NORMAL', 'LIGHT');
+
+-- [2-3a] 질문: 월별 매출은 전월보다 얼마나 늘거나 줄었는가? (LAG 기본형)
+-- 테이블: payment
+-- month_gap이 1이 아니면 LAG가 가져온 값은 전월이 아니라 "결제가 있던 직전 달" 매출이다.
+SELECT '[2-3a] monthly sales, plain LAG' AS question;
+WITH monthly_sales AS (         -- 한 행: 결제가 있는 월 1개
+    SELECT DATE_FORMAT(payment_date, '%Y-%m-01') AS month_start,
+           SUM(amount)                           AS sales
+    FROM payment
+    GROUP BY DATE_FORMAT(payment_date, '%Y-%m-01')
+)
+SELECT LEFT(month_start, 7)                                          AS sales_month,
+       sales,
+       LAG(sales) OVER (ORDER BY month_start)                        AS prev_row_sales,
+       sales - LAG(sales) OVER (ORDER BY month_start)                AS diff,
+       TIMESTAMPDIFF(MONTH, LAG(month_start) OVER (ORDER BY month_start), month_start) AS month_gap
+FROM monthly_sales
+ORDER BY month_start;
+
+-- [2-3b] 질문: 결제가 없는 달까지 채우면 전월 대비 증감액은? (최종 지표)
+-- 테이블: payment
+-- 달력 CTE로 빈 달을 만들고 매출 0으로 채운다. 첫 달의 전월 값은 NULL로 둔다.
+SELECT '[2-3b] monthly sales, calendar filled' AS question;
+WITH RECURSIVE monthly_sales AS (   -- 한 행: 결제가 있는 월 1개
+    SELECT CAST(DATE_FORMAT(payment_date, '%Y-%m-01') AS DATE) AS month_start,
+           SUM(amount)                                         AS sales
+    FROM payment
+    GROUP BY CAST(DATE_FORMAT(payment_date, '%Y-%m-01') AS DATE)
+),
+calendar AS (                       -- 한 행: 첫 달부터 마지막 달까지의 월 1개
+    SELECT MIN(month_start) AS month_start, MAX(month_start) AS last_month
+    FROM monthly_sales
+    UNION ALL
+    SELECT month_start + INTERVAL 1 MONTH, last_month
+    FROM calendar
+    WHERE month_start < last_month
+),
+filled AS (                         -- 한 행: 월 1개
+    SELECT cal.month_start,
+           COALESCE(ms.sales, 0)  AS sales,
+           ms.month_start IS NULL AS is_empty_month
+    FROM calendar AS cal
+    LEFT JOIN monthly_sales AS ms ON ms.month_start = cal.month_start
+)
+SELECT DATE_FORMAT(month_start, '%Y-%m')              AS sales_month,
+       sales,
+       LAG(sales) OVER (ORDER BY month_start)         AS prev_month_sales,
+       sales - LAG(sales) OVER (ORDER BY month_start) AS diff,
+       is_empty_month
+FROM filled
+ORDER BY month_start;
