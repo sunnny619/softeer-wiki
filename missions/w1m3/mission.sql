@@ -105,3 +105,114 @@ SELECT title, rental_rate
 FROM film
 WHERE rental_rate > (SELECT AVG(rental_rate) FROM film)
 ORDER BY rental_rate DESC, title;
+
+-- ============================================================
+-- STEP 1. 다중 JOIN과 집계
+-- ============================================================
+
+-- [1-1] 질문: 어떤 카테고리가 많이 대여되고 매출이 높은가?
+-- 테이블: category, film_category, inventory, rental, payment
+-- JOIN 결과의 한 행: 대여 1건 (결제와 1:1) / 최종 한 행: 카테고리 1개
+-- 결제가 없는 대여도 건수에 남도록 payment는 LEFT JOIN 한다.
+SELECT '[1-1] category sales' AS question;
+SELECT cat.name                    AS category_name,
+       COUNT(DISTINCT r.rental_id) AS rental_count,
+       SUM(p.amount)               AS total_sales
+FROM category AS cat
+JOIN film_category AS fc ON fc.category_id = cat.category_id
+JOIN inventory AS i      ON i.film_id = fc.film_id
+JOIN rental AS r         ON r.inventory_id = i.inventory_id
+LEFT JOIN payment AS p   ON p.rental_id = r.rental_id
+GROUP BY cat.category_id, cat.name
+ORDER BY total_sales DESC;
+
+-- [1-2] 질문: 한 번도 대여하지 않은 고객은 누구인가?
+-- 테이블: customer, rental
+SELECT '[1-2] customers without rental (0 rows expected)' AS question;
+SELECT c.customer_id, c.first_name, c.last_name, c.email
+FROM customer AS c
+LEFT JOIN rental AS r ON r.customer_id = c.customer_id
+WHERE r.rental_id IS NULL
+ORDER BY c.customer_id;
+
+-- [1-2 확인 A] 질문: 전체 고객 수와 대여 이력이 있는 고객 수가 같은가?
+-- 테이블: customer, rental
+SELECT '[1-2 check A] customer coverage' AS question;
+SELECT (SELECT COUNT(*) FROM customer)                  AS all_customers,
+       (SELECT COUNT(DISTINCT customer_id) FROM rental) AS customers_with_rental;
+
+-- [1-2 확인 B] 질문: 같은 LEFT JOIN + IS NULL 패턴이 누락을 실제로 찾아내는가?
+-- 테이블: film, inventory (재고가 하나도 없는 영화)
+SELECT '[1-2 check B] same pattern on film/inventory' AS question;
+SELECT COUNT(*) AS films_without_inventory
+FROM film AS f
+LEFT JOIN inventory AS i ON i.film_id = f.film_id
+WHERE i.inventory_id IS NULL;
+
+-- [1-3] 질문: 30회 이상 대여한 단골 고객은 누구이고 얼마를 결제했는가?
+-- 테이블: customer, rental, payment
+-- JOIN 결과의 한 행: 대여 1건 / 최종 한 행: 고객 1명
+SELECT '[1-3] customers with 30+ rentals' AS question;
+SELECT c.customer_id, c.first_name, c.last_name,
+       COUNT(DISTINCT r.rental_id) AS rental_count,
+       SUM(p.amount)               AS total_paid
+FROM customer AS c
+JOIN rental AS r       ON r.customer_id = c.customer_id
+LEFT JOIN payment AS p ON p.rental_id = r.rental_id
+GROUP BY c.customer_id, c.first_name, c.last_name
+HAVING COUNT(DISTINCT r.rental_id) >= 30
+ORDER BY rental_count DESC, total_paid DESC;
+
+-- [1-4] 질문: 매장별 활성 고객 수, 전체 대여 건수, 총 매출은?
+-- 테이블: store, customer, rental, payment
+-- 매장 기준: 고객이 소속된 매장 (customer.store_id)
+-- JOIN 결과의 한 행: 대여 1건 / 최종 한 행: 매장 1개
+-- 대여와 매출에는 비활성 고객의 과거 거래도 포함한다.
+SELECT '[1-4] store metrics (customer store)' AS question;
+SELECT s.store_id,
+       COUNT(DISTINCT CASE WHEN c.active = 1 THEN c.customer_id END) AS active_customers,
+       COUNT(DISTINCT r.rental_id)                                   AS rental_count,
+       SUM(p.amount)                                                 AS total_sales
+FROM store AS s
+LEFT JOIN customer AS c ON c.store_id = s.store_id
+LEFT JOIN rental AS r   ON r.customer_id = c.customer_id
+LEFT JOIN payment AS p  ON p.rental_id = r.rental_id
+GROUP BY s.store_id
+ORDER BY s.store_id;
+
+-- [1-4 비교 A] 질문: DISTINCT 없이 활성 고객을 세면 얼마나 부풀려지는가?
+-- 테이블: store, customer, rental, payment
+SELECT '[1-4 compare A] without DISTINCT' AS question;
+SELECT s.store_id,
+       COUNT(CASE WHEN c.active = 1 THEN c.customer_id END)          AS without_distinct,
+       COUNT(DISTINCT CASE WHEN c.active = 1 THEN c.customer_id END) AS with_distinct
+FROM store AS s
+LEFT JOIN customer AS c ON c.store_id = s.store_id
+LEFT JOIN rental AS r   ON r.customer_id = c.customer_id
+LEFT JOIN payment AS p  ON p.rental_id = r.rental_id
+GROUP BY s.store_id
+ORDER BY s.store_id;
+
+-- [1-4 비교 B] 질문: 재고가 있는 매장 기준이면 대여와 매출이 어떻게 달라지는가?
+-- 테이블: inventory, rental, payment
+SELECT '[1-4 compare B] inventory store' AS question;
+SELECT i.store_id,
+       COUNT(DISTINCT r.rental_id) AS rental_count,
+       SUM(p.amount)               AS total_sales
+FROM inventory AS i
+JOIN rental AS r       ON r.inventory_id = i.inventory_id
+LEFT JOIN payment AS p ON p.rental_id = r.rental_id
+GROUP BY i.store_id
+ORDER BY i.store_id;
+
+-- [1-4 비교 C] 질문: 소속 매장과 재고 매장이 다른 대여는 얼마나 되는가?
+-- 테이블: rental, customer, inventory
+SELECT '[1-4 compare C] customer store x inventory store' AS question;
+SELECT c.store_id AS customer_store,
+       i.store_id AS inventory_store,
+       COUNT(*)   AS rental_count
+FROM rental AS r
+JOIN customer AS c  ON c.customer_id = r.customer_id
+JOIN inventory AS i ON i.inventory_id = r.inventory_id
+GROUP BY c.store_id, i.store_id
+ORDER BY c.store_id, i.store_id;
