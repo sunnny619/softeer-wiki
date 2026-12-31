@@ -185,27 +185,40 @@ DISTINCT 없이 세면 활성 고객 수가 아니라 활성 고객의 대여 �
 
 ## 7. 보너스
 
-- **B-1 카테고리별 상위 3편:** 순위가 비어도 "3위 안"의 뜻이 그대로인 `RANK`를 썼다. 상위 3위 안에 동점은 없어서 `DENSE_RANK`로도 결과가 같고, 총 48편이 나온다.
+### B-1. 카테고리별 상위 3편
 
-  | | 윈도 함수 (B-1a) | 서브쿼리 (B-1c) |
-  |---|---|---|
-  | 읽기 쉬움 | 순위 기준이 한 줄에 드러난다. | "나보다 매출이 큰 영화 수 + 1"이라는 뜻을 해석해야 한다. |
-  | 확장성 | 순위 기준을 추가하기 쉽고 집계도 한 번이다. | 같은 집계를 두 번 적고, 카테고리 안의 영화끼리 모두 비교한다. |
+순위가 비어도 "3위 안"의 뜻이 그대로인 `RANK`를 썼다. 상위 3위 안에 동점은 없어서 `DENSE_RANK`로도 결과가 같고, 총 48편이 나온다.
 
-- **B-2 월별 매장 상위 5명:** 결과의 그레인은 월 × 매장(고객 소속) × 고객이다. `ROW_NUMBER`로 정확히 5명을 뽑고 `RANK`를 함께 보여 동점을 드러냈다. 5위 경계에서 동점으로 잘린 고객은 없다.
-- **B-3 최근 대여 1건:** 가장 최근 시각에 여러 편을 빌린 고객이 23명 있다. `rental_date`만으로 정렬하면 실행할 때마다 다른 행이 나올 수 있어 `rental_id DESC`를 두 번째 기준으로 넣었다.
-- **B-4 누적 결제액:** 고객 × 월로 먼저 합산한 뒤 `SUM() OVER`를 적용했다. 결제가 없는 달은 행이 없다.
-- **B-5 EXPLAIN (1-1 쿼리):** `category → film_category → inventory → rental → payment` 순서로 읽는다.
+| 비교 | 윈도 함수 (B-1a) | 서브쿼리 (B-1c) |
+|---|---|---|
+| 읽기 쉬움 | 순위 기준이 한 줄에 드러난다. | "나보다 매출이 큰 영화 수 + 1"이라는 뜻을 해석해야 한다. |
+| 확장성 | 순위 기준을 추가하기 쉽고 집계도 한 번이다. | 같은 집계를 두 번 적고, 카테고리 안의 영화끼리 모두 비교한다. |
 
-  | 테이블 | type | 사용한 인덱스 |
-  |---|---|---|
-  | category | ALL | 없음 (16행이라 전체를 읽어도 부담이 없다) |
-  | film_category | ref | fk_film_category_category |
-  | inventory | ref | idx_fk_film_id |
-  | rental | ref | idx_fk_inventory_id |
-  | payment | ref | fk_payment_rental |
+### B-2. 월별 매장 상위 5명
 
-  가운데 세 테이블은 `Using index`로, 인덱스만 읽고 테이블 본문은 읽지 않는다. `payment`는 `amount`가 인덱스에 없어 본문까지 읽는다. `Using temporary; Using filesort`는 집계 결과를 매출순으로 다시 정렬하기 때문에 나온다.
+결과의 그레인은 월 × 매장(고객 소속) × 고객이다. `ROW_NUMBER`로 정확히 5명을 뽑고 `RANK`를 함께 보여 동점을 드러냈다. 5위 경계에서 동점으로 잘린 고객은 없다.
+
+### B-3. 최근 대여 1건
+
+가장 최근 시각에 여러 편을 빌린 고객이 23명 있다. `rental_date`만으로 정렬하면 실행할 때마다 다른 행이 나올 수 있어 `rental_id DESC`를 두 번째 기준으로 넣었다.
+
+### B-4. 누적 결제액
+
+고객 × 월로 먼저 합산한 뒤 `SUM() OVER`를 적용했다. 결제가 없는 달은 행이 없다.
+
+### B-5. EXPLAIN (1-1 쿼리)
+
+`category → film_category → inventory → rental → payment` 순서로 읽는다.
+
+| 테이블 | type | 사용한 인덱스 |
+|---|---|---|
+| category | ALL | 없음 (16행이라 전체를 읽어도 부담이 없다) |
+| film_category | ref | fk_film_category_category |
+| inventory | ref | idx_fk_film_id |
+| rental | ref | idx_fk_inventory_id |
+| payment | ref | fk_payment_rental |
+
+가운데 세 테이블은 `Using index`로, 인덱스만 읽고 테이블 본문은 읽지 않는다. `payment`는 `amount`가 인덱스에 없어 본문까지 읽는다. `Using temporary; Using filesort`는 집계 결과를 매출순으로 다시 정렬하기 때문에 나온다.
 
 ## 8. 실행 결과 캡처
 
