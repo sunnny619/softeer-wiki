@@ -1,0 +1,61 @@
+-- W1M3 Sakila 비즈니스 지표와 검증
+-- 실행: mysql -u <사용자> -p sakila < mission.sql   (표로 보려면 -t 추가)
+-- 환경: MySQL 8.4, sakila DB에 SELECT 권한만 있는 실습 사용자
+-- 각 쿼리 앞의 SELECT '[번호]' 는 결과에서 문제를 구분하기 위한 표시다.
+
+USE sakila;
+
+-- ============================================================
+-- 0. 데이터 확인
+-- ============================================================
+
+-- [0-1] 질문: 필요한 테이블 8개가 모두 있는가?
+-- 테이블: information_schema.tables
+SELECT '[0-1] tables' AS question;
+SELECT table_name
+FROM information_schema.tables
+WHERE table_schema = 'sakila'
+  AND table_name IN ('customer', 'rental', 'payment', 'inventory',
+                     'film', 'film_category', 'category', 'store')
+ORDER BY table_name;
+
+-- [0-2] 질문: 테이블별 행 수는 몇인가?
+-- 테이블: 위 8개
+SELECT '[0-2] row counts' AS question;
+SELECT 'customer' AS table_name, COUNT(*) AS row_count FROM customer
+UNION ALL SELECT 'rental',        COUNT(*) FROM rental
+UNION ALL SELECT 'payment',       COUNT(*) FROM payment
+UNION ALL SELECT 'inventory',     COUNT(*) FROM inventory
+UNION ALL SELECT 'film',          COUNT(*) FROM film
+UNION ALL SELECT 'film_category', COUNT(*) FROM film_category
+UNION ALL SELECT 'category',      COUNT(*) FROM category
+UNION ALL SELECT 'store',         COUNT(*) FROM store;
+
+-- [0-3] 질문: 연결 컬럼과 날짜 컬럼 중 NULL이 있는 컬럼은 무엇인가?
+-- 테이블: 위 8개 (last_update 제외)
+SELECT '[0-3] null counts' AS question;
+SELECT 'customer.store_id' AS column_name, SUM(store_id IS NULL) AS null_count, COUNT(*) AS total_rows FROM customer
+UNION ALL SELECT 'customer.address_id',       SUM(address_id IS NULL),           COUNT(*) FROM customer
+UNION ALL SELECT 'customer.create_date',      SUM(create_date IS NULL),          COUNT(*) FROM customer
+UNION ALL SELECT 'rental.inventory_id',       SUM(inventory_id IS NULL),         COUNT(*) FROM rental
+UNION ALL SELECT 'rental.customer_id',        SUM(customer_id IS NULL),          COUNT(*) FROM rental
+UNION ALL SELECT 'rental.staff_id',           SUM(staff_id IS NULL),             COUNT(*) FROM rental
+UNION ALL SELECT 'rental.rental_date',        SUM(rental_date IS NULL),          COUNT(*) FROM rental
+UNION ALL SELECT 'rental.return_date',        SUM(return_date IS NULL),          COUNT(*) FROM rental
+UNION ALL SELECT 'payment.customer_id',       SUM(customer_id IS NULL),          COUNT(*) FROM payment
+UNION ALL SELECT 'payment.staff_id',          SUM(staff_id IS NULL),             COUNT(*) FROM payment
+UNION ALL SELECT 'payment.rental_id',         SUM(rental_id IS NULL),            COUNT(*) FROM payment
+UNION ALL SELECT 'payment.payment_date',      SUM(payment_date IS NULL),         COUNT(*) FROM payment
+UNION ALL SELECT 'inventory.film_id',         SUM(film_id IS NULL),              COUNT(*) FROM inventory
+UNION ALL SELECT 'inventory.store_id',        SUM(store_id IS NULL),             COUNT(*) FROM inventory
+UNION ALL SELECT 'film.language_id',          SUM(language_id IS NULL),          COUNT(*) FROM film
+UNION ALL SELECT 'film.original_language_id', SUM(original_language_id IS NULL), COUNT(*) FROM film
+UNION ALL SELECT 'film_category.film_id',     SUM(film_id IS NULL),              COUNT(*) FROM film_category
+UNION ALL SELECT 'film_category.category_id', SUM(category_id IS NULL),          COUNT(*) FROM film_category
+UNION ALL SELECT 'store.manager_staff_id',    SUM(manager_staff_id IS NULL),     COUNT(*) FROM store
+UNION ALL SELECT 'store.address_id',          SUM(address_id IS NULL),           COUNT(*) FROM store;
+
+-- [0-4] 쓰기 권한 확인 (에러가 나면 파일 실행이 멈추므로 주석으로 둔다)
+-- MySQL CLI에서 따로 실행하면 두 문장 모두 ERROR 1142 (command denied)가 난다.
+-- INSERT INTO category (name) VALUES ('test');
+-- DELETE FROM payment WHERE payment_id = 1;
