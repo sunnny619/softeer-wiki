@@ -313,3 +313,186 @@ SELECT DATE_FORMAT(month_start, '%Y-%m')              AS sales_month,
        is_empty_month
 FROM filled
 ORDER BY month_start;
+
+-- ============================================================
+-- STEP 3. 검증 쿼리
+-- ============================================================
+
+-- ---------- 검증 1: 1-1 카테고리별 매출 ----------
+
+-- [3-1a] 질문: 카테고리별 합계가 전체 대여 건수, 전체 매출과 같은가?
+-- 테이블: category, film_category, inventory, rental, payment
+SELECT '[3-1a] category total = grand total' AS question;
+WITH category_sales AS (
+    SELECT cat.category_id,
+           COUNT(DISTINCT r.rental_id) AS rental_count,
+           SUM(p.amount)               AS total_sales
+    FROM category AS cat
+    JOIN film_category AS fc ON fc.category_id = cat.category_id
+    JOIN inventory AS i      ON i.film_id = fc.film_id
+    JOIN rental AS r         ON r.inventory_id = i.inventory_id
+    LEFT JOIN payment AS p   ON p.rental_id = r.rental_id
+    GROUP BY cat.category_id
+)
+SELECT SUM(rental_count)                                       AS category_rentals,
+       (SELECT COUNT(*) FROM rental)                           AS all_rentals,
+       SUM(total_sales)                                        AS category_sales,
+       (SELECT SUM(amount) FROM payment)                       AS all_sales,
+       SUM(total_sales) - (SELECT SUM(amount) FROM payment)    AS sales_diff
+FROM category_sales;
+
+-- [3-1b] 질문: 왜 같은가? 카테고리가 0개 또는 2개 이상인 영화가 있는가?
+-- 테이블: film, film_category
+SELECT '[3-1b] categories per film' AS question;
+SELECT categories_per_film, COUNT(*) AS film_count
+FROM (
+    SELECT f.film_id, COUNT(fc.category_id) AS categories_per_film
+    FROM film AS f
+    LEFT JOIN film_category AS fc ON fc.film_id = f.film_id
+    GROUP BY f.film_id
+) AS t
+GROUP BY categories_per_film;
+
+-- ---------- 검증 2: 1-4 매장별 매출 ----------
+
+-- [3-2a] 질문: 1-4의 JOIN에서 결제 한 건이 두 번 이상 나타나는가?
+-- 테이블: store, customer, rental, payment
+SELECT '[3-2a] payment_id duplicated by JOIN? (0 rows expected)' AS question;
+SELECT p.payment_id, COUNT(*) AS appear_count
+FROM store AS s
+JOIN customer AS c ON c.store_id = s.store_id
+JOIN rental AS r   ON r.customer_id = c.customer_id
+JOIN payment AS p  ON p.rental_id = r.rental_id
+GROUP BY p.payment_id
+HAVING COUNT(*) > 1;
+
+-- [3-2b] 질문: JOIN 뒤에도 결제 건수와 금액이 원본과 같은가? (중복과 누락을 함께 확인)
+-- 테이블: store, customer, rental, payment
+SELECT '[3-2b] joined vs source' AS question;
+SELECT COUNT(*)                          AS joined_rows,
+       COUNT(DISTINCT p.payment_id)      AS distinct_payments,
+       (SELECT COUNT(*) FROM payment)    AS source_payments,
+       SUM(p.amount)                     AS joined_sales,
+       (SELECT SUM(amount) FROM payment) AS source_sales
+FROM store AS s
+JOIN customer AS c ON c.store_id = s.store_id
+JOIN rental AS r   ON r.customer_id = c.customer_id
+JOIN payment AS p  ON p.rental_id = r.rental_id;
+
+-- [3-2c] 질문: 왜 정상인가? 대여 한 건에 결제가 몇 건씩 붙는가?
+-- 테이블: rental, payment
+SELECT '[3-2c] payments per rental' AS question;
+SELECT payments_per_rental, COUNT(*) AS rental_count
+FROM (
+    SELECT r.rental_id, COUNT(p.payment_id) AS payments_per_rental
+    FROM rental AS r
+    LEFT JOIN payment AS p ON p.rental_id = r.rental_id
+    GROUP BY r.rental_id
+) AS t
+GROUP BY payments_per_rental;
+
+-- [3-2d] 질문: JOIN 조건을 잘못 쓰면(customer_id로 연결) 같은 검사가 이상을 잡아내는가?
+-- 테이블: customer, rental, payment
+SELECT '[3-2d] wrong JOIN on customer_id' AS question;
+SELECT COUNT(*)                          AS joined_rows,
+       COUNT(DISTINCT p.payment_id)      AS distinct_payments,
+       SUM(p.amount)                     AS inflated_sales,
+       ROUND(SUM(p.amount) / (SELECT SUM(amount) FROM payment), 1) AS inflated_ratio
+FROM customer AS c
+JOIN rental AS r  ON r.customer_id = c.customer_id
+JOIN payment AS p ON p.customer_id = c.customer_id;
+
+-- [3-2e] 질문: 대여와 결제 중 한쪽 이력만 있는 고객이 있는가?
+-- 테이블: customer, rental, payment
+SELECT '[3-2e] one-sided customers (0 rows expected)' AS question;
+SELECT customer_id, has_rental, has_payment
+FROM (
+    SELECT c.customer_id,
+           EXISTS (SELECT 1 FROM rental AS r  WHERE r.customer_id = c.customer_id) AS has_rental,
+           EXISTS (SELECT 1 FROM payment AS p WHERE p.customer_id = c.customer_id) AS has_payment
+    FROM customer AS c
+) AS t
+WHERE has_rental <> has_payment;
+
+-- ---------- 검증 3: 2-3 월별 매출의 이상 데이터 ----------
+
+-- [3-3a] 질문: NULL, 0원, 큰 금액(10 이상) 결제는 몇 건인가?
+-- 테이블: payment
+SELECT '[3-3a] null / zero / large payments' AS question;
+SELECT SUM(rental_id IS NULL) AS null_rental_id,
+       SUM(amount IS NULL)    AS null_amount,
+       SUM(amount = 0)        AS zero_amount,
+       SUM(amount < 0)        AS negative_amount,
+       SUM(amount >= 10)      AS amount_10_or_more,
+       MAX(amount)            AS max_amount
+FROM payment;
+
+-- [3-3b] 질문: 큰 금액은 비정상인가, 연체료로 설명되는가?
+-- 테이블: payment, rental, inventory, film
+-- 가설: 결제액 = 기본 대여료 + 연체일수 x 1달러 (반납 완료 건 기준)
+SELECT '[3-3b] amount = rental_rate + late days?' AS question;
+WITH fee AS (                   -- 한 행: 반납된 대여의 결제 1건
+    SELECT p.amount,
+           f.rental_rate
+           + GREATEST(DATEDIFF(r.return_date, r.rental_date)
+                      - CAST(f.rental_duration AS SIGNED), 0) AS expected_amount
+    FROM payment AS p
+    JOIN rental AS r    ON r.rental_id = p.rental_id
+    JOIN inventory AS i ON i.inventory_id = r.inventory_id
+    JOIN film AS f      ON f.film_id = i.film_id
+    WHERE r.return_date IS NOT NULL
+)
+SELECT COUNT(*)                          AS returned_payments,
+       SUM(amount = expected_amount)     AS explained,
+       SUM(amount <> expected_amount)    AS unexplained,
+       SUM(amount >= 10)                 AS large_payments
+FROM fee;
+
+-- [3-3c] 질문: 대여가 가장 많이 몰린 시각은 언제인가?
+-- 테이블: rental
+SELECT '[3-3c] busiest rental timestamps' AS question;
+SELECT rental_date, COUNT(*) AS rental_count
+FROM rental
+GROUP BY rental_date
+ORDER BY rental_count DESC, rental_date
+LIMIT 5;
+
+-- [3-3d] 질문: 몰린 대여, 미반납, 0원 결제는 서로 겹치는가?
+-- 테이블: rental, payment
+SELECT '[3-3d] overlap of anomalies' AS question;
+SELECT r.rental_date = '2006-02-14 15:16:03' AS is_bulk_time,
+       r.return_date IS NULL                 AS is_not_returned,
+       COUNT(*)                              AS rental_count,
+       SUM(p.amount = 0)                     AS zero_payments,
+       SUM(p.amount)                         AS sales
+FROM rental AS r
+LEFT JOIN payment AS p ON p.rental_id = r.rental_id
+GROUP BY is_bulk_time, is_not_returned
+ORDER BY is_bulk_time, is_not_returned;
+
+-- [3-3e] 질문: 0원 결제는 무료 대여인가, 다른 결제에 합산된 것인가?
+-- 테이블: rental, payment, inventory, film
+-- 가설: 같은 시각에 여러 편을 빌리면 첫 결제에 합산되고 나머지는 0원으로 남는다.
+SELECT '[3-3e] zero payments are merged payments?' AS question;
+WITH bulk_customer AS (         -- 한 행: 몰린 시각에 대여한 고객 1명
+    SELECT r.customer_id,
+           COUNT(*)           AS rental_count,
+           SUM(p.amount = 0)  AS zero_payments,
+           SUM(p.amount)      AS paid,
+           SUM(f.rental_rate) AS expected
+    FROM rental AS r
+    JOIN payment AS p   ON p.rental_id = r.rental_id
+    JOIN inventory AS i ON i.inventory_id = r.inventory_id
+    JOIN film AS f      ON f.film_id = i.film_id
+    WHERE r.rental_date = '2006-02-14 15:16:03'
+    GROUP BY r.customer_id
+)
+SELECT rental_count           AS rentals_per_customer,
+       COUNT(*)               AS customers,
+       SUM(zero_payments)     AS zero_payments,
+       SUM(paid = expected)   AS customers_paid_as_expected,
+       SUM(paid)              AS paid,
+       SUM(expected)          AS expected
+FROM bulk_customer
+GROUP BY rental_count
+ORDER BY rental_count;
